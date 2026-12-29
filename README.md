@@ -1,8 +1,8 @@
 # StripperClips
 
-StripperClips 1.1.0 adds animated stripper-clip reloads to six rifles and animated loading of detached STANAG magazines from 5.56x45 clips, in standalone SPT and Fika multiplayer. Prapor sells the 7.62x54R and 7.62x39 clips and Peacekeeper sells the 5.56x45 clip for $6, all at loyalty level 1.
+StripperClips 2.0.0 adds animated stripper-clip reloads to six rifles and animated loading of detached STANAG magazines from 5.56x45 clips, in standalone SPT and Fika multiplayer. Prapor sells the 7.62x54R and 7.62x39 clips and Peacekeeper sells the 5.56x45 clip for $6, all at loyalty level 1.
 
-![Mosin stripper-clip reload](https://raw.githubusercontent.com/itsRipper/StripperClips/main/media/01-mosin-reload.jpg)
+![Mosin stripper-clip reload](https://raw.githubusercontent.com/itsRipper/StripperClips/main/media/01-mosin-reload.png)
 
 ## Supported rifles
 
@@ -31,7 +31,7 @@ Supported magazines:
 
 Drums, the SureFire MAG5 quad-stack magazines and the 10- and 20-round PMAGs are not supported.
 
-The magazine must be detached and carried in your equipment, and it must have room for the whole clip. Mixed ammunition is supported. Sprinting, reopening the inventory or switching hands interrupts the action; once EFT has confirmed the transfer, the cartridges stay in the magazine.
+The magazine must be detached and carried in your equipment, and it must have room for the whole clip. Mixed ammunition is supported. Sprinting, reopening the inventory or switching hands interrupts the action. Once EFT has confirmed the transfer, the cartridges stay in the magazine.
 
 ## Features
 
@@ -39,28 +39,28 @@ The magazine must be detached and carried in your equipment, and it must have ro
 - A clip reload requires room for every round in the clip, including when the clip is partially filled.
 - Native magazine swaps retain priority. With clip preference enabled, a fitting clip takes priority over loading loose rounds. The ammunition selector supports manual clip selection with either setting.
 - In Fika raids, host and client clip reloads are visible to other players. Ammunition and chamber changes use Fika's native inventory synchronisation, including mixed-ammunition clips.
+- Other players also see STANAG magazine loading.
 
 ## Known limitations
 
-- In Fika raids, STANAG magazine loading is not yet animated for other players. The ammunition transfer itself is synchronised normally.
-- The STANAG loading animation still has visual imperfections in first person.
+- In Fika raids, the hand can pause briefly before pressing the rounds into a STANAG magazine while the host confirms the transfer. Mixed-ammunition clips and slow connections make the pause longer.
 
 ## Screenshots
 
-![SKS stripper-clip reload](https://raw.githubusercontent.com/itsRipper/StripperClips/main/media/02-sks-reload.jpg)
+![SKS stripper-clip reload](https://raw.githubusercontent.com/itsRipper/StripperClips/main/media/02-sks-reload.png)
 
-![Loaded 7.62x54R stripper clip in the inspection window](https://raw.githubusercontent.com/itsRipper/StripperClips/main/media/03-clip-inspect.jpg)
+![Loaded 7.62x54R stripper clip in the inspection window](https://raw.githubusercontent.com/itsRipper/StripperClips/main/media/03-clip-inspect.png)
 
 ## Requirements
 
-- SPT 4.1.6 (Escape from Tarkov 0.16.9.40743).
-- Fika 2.4.6 for multiplayer. The included Fika adapter loads only when that version of Fika is present.
+- SPT 5.0.0 (Escape from Tarkov 1.3.5.1.48982).
+- Fika 3.0 for multiplayer. The included Fika adapter loads only when that version of Fika is present.
 
 Bots do not use stripper clips.
 
 ## Installation
 
-Close the game and server before installing `StripperClips-1.1.0.zip`.
+Close the game and server before installing `StripperClips-2.0.0.zip`.
 
 - **Standalone SPT** — Extract the ZIP into the SPT folder containing `EscapeFromTarkov.exe`.
 - **Fika multiplayer** — Copy `BepInEx/plugins/StripperClips` from the ZIP to the host and every client, including a headless raid host if used. Copy `SPT_Runtime/user/mods/StripperClips` to the SPT server. Use the same StripperClips version on all machines. If the server and host share an installation, extract the entire ZIP there.

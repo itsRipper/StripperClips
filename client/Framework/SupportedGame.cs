@@ -7,9 +7,9 @@ namespace StripperClips.Framework;
 
 public static class SupportedGame
 {
-    public const string VerifiedBuild = "0.16.9.40743";
+    public const string VerifiedBuild = "1.3.5.48982";
 
-    // Unity's Mono truncates the FileVersion string. Use the numeric fields for the build check.
+    // The version strings carry a longer build label. The numeric fields hold the build.
     public static string InstalledBuild()
     {
         var executable = Path.Combine(BepInEx.Paths.GameRootPath, "EscapeFromTarkov.exe");

@@ -91,4 +91,4 @@ foreach (var phase in Enum.GetValues<StanagPhase>())
         throw new InvalidOperationException("Magazine packet did not round-trip: " + phase);
 }
 
-Console.WriteLine("StripperClips packet round trips against Fika.Core 2.4.6: all passed");
+Console.WriteLine("StripperClips packet round trips against Fika.Core 3.0: all passed");

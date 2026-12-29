@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using EFT;
 using EFT.InventoryLogic;
+using SPTushonka.Reflection.Il2Cpp;
 using StripperClips.Pure;
 
 namespace StripperClips;
@@ -59,7 +60,7 @@ internal static class CoopReload
                     Report(inventory, "Move.simulate", from, to, stack, refusal);
                     return StackMoveOutcome.Rejected;
                 }
-                var transaction = inventory.TryRunNetworkTransaction(operation);
+                var transaction = inventory.TryRunNetworkTransaction(operation).AsManaged();
                 var (completed, result) = await Deadline.Await(transaction, TransactionTimeout);
                 if (!completed)
                 {
@@ -99,7 +100,7 @@ internal static class CoopReload
                 feed.Failed ? feed.Error.ToString() : "feed result CanExecute declined");
             return ChamberOutcome.Failed;
         }
-        var transaction = inventory.TryRunNetworkTransaction(feed);
+        var transaction = inventory.TryRunNetworkTransaction(feed).AsManaged();
         var (completed, result) = await Deadline.Await(transaction, TransactionTimeout);
         if (!completed)
         {

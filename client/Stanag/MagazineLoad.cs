@@ -1,7 +1,7 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
-using System.Threading.Tasks;
 using Comfort.Common;
 using Diz.LanguageExtensions;
 using EFT;
@@ -9,10 +9,14 @@ using EFT.Communications;
 using EFT.InputSystem;
 using EFT.InventoryLogic;
 using EFT.UI.DragAndDrop;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using StripperClips.Framework;
 using StripperClips.Pure;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using Task = System.Threading.Tasks.Task;
+using Il2CppSystem.Threading.Tasks;
 
 namespace StripperClips.Stanag;
 
@@ -41,33 +45,131 @@ internal sealed class MagazineLoad
         _deadline = Time.unscaledTime + 15f;
     }
 
-    internal static void Install(PatchSet patches)
+    internal static void Install()
     {
-        patches.Prefix(PatchSet.Only(typeof(ItemView), nameof(ItemView.ProcessItem)), (Drop)BeforeDrop);
-        patches.Postfix(PatchSet.Only(typeof(GridView), nameof(GridView.CanAccept)), (CanDrop)AfterCanDrop);
-        patches.Postfix(PatchSet.Only(typeof(SlotView), nameof(SlotView.CanAccept)), (CanDrop)AfterCanDrop);
-        patches.Postfix(PatchSet.Only(typeof(Item), nameof(Item.CheckAction)), (CheckAction)AfterCheckAction);
-        patches.Prefix(PatchSet.Only(typeof(Player.PlayerInventoryController), nameof(Player.PlayerInventoryController.LoadMagazine)), (LoadNative)BeforeNativeLoad);
-        patches.Prefix(PatchSet.Only(typeof(Player.PlayerInventoryController), nameof(Player.PlayerInventoryController.UnloadMagazine)), (UnloadNative)BeforeNativeUnload);
-        patches.Prefix(PatchSet.Method(typeof(Player.FirearmController), nameof(Player.FirearmController.SetTriggerPressed), typeof(bool)), (Trigger)BeforeTrigger);
-        patches.Prefix(PatchSet.Method(typeof(Player.FirearmController), nameof(Player.FirearmController.SetAim), typeof(bool)), (Trigger)BeforeTrigger);
-        patches.Prefix(PatchSet.Method(typeof(Player.FirearmController), nameof(Player.FirearmController.ToggleAim)), (Func<Player.FirearmController, bool>)BeforeToggleAim);
-        patches.Prefix(PatchSet.Only(typeof(GamePlayerOwner), nameof(GamePlayerOwner.SwitchMagazine)), (SwitchMag)BeforeSwitchMagazine);
-        patches.Postfix(PatchSet.Only(typeof(GamePlayerOwner), nameof(GamePlayerOwner.CanTranslateCommand)), (Input)AfterInput);
-        patches.Prefix(PatchSet.Method(typeof(Player), nameof(Player.DropItemDead), typeof(Item), typeof(GameObject)),
-            (Func<Player, bool>)BeforeCorpseItem);
-        patches.Prefix(PatchSet.Method(typeof(Player), nameof(Player.VisualPass)), (Action<Player>)BeforeVisualPass, HarmonyLib.Priority.First);
-        patches.Postfix(PatchSet.Method(typeof(Player), nameof(Player.VisualPass)), (Action<Player>)AfterVisualPass, HarmonyLib.Priority.Last);
+        new DropPatch().Enable();
+        new CanAcceptPatch(typeof(GridView)).Enable();
+        new CanAcceptPatch(typeof(SlotView)).Enable();
+        new CheckActionPatch().Enable();
+        new NativeLoadPatch().Enable();
+        new NativeUnloadPatch().Enable();
+        new TriggerPatch(nameof(Player.FirearmController.SetTriggerPressed)).Enable();
+        new TriggerPatch(nameof(Player.FirearmController.SetAim)).Enable();
+        new ToggleAimPatch().Enable();
+        new SwitchMagazinePatch().Enable();
+        new InputPatch().Enable();
+        new CorpseItemPatch().Enable();
+        new VisualPassPatch().Enable();
+        MagazineHands.Install();
     }
 
-    private delegate bool Drop(DragItemContext __0, PointerEventData __1);
-    private delegate void CanDrop(DragItemContext __0, ItemContext? __1, ref bool __result);
-    private delegate void CheckAction(Item __instance, ItemAddress? __0, ref Option __result);
-    private delegate bool LoadNative(Ammo __0, Magazine __1, ref Task<IResult> __result);
-    private delegate bool UnloadNative(Magazine __0, ref Task<IResult> __result);
-    private delegate bool Trigger(Player.FirearmController __instance, bool __0);
-    private delegate bool SwitchMag(GamePlayerOwner __instance);
-    private delegate void Input(GamePlayerOwner __instance, ECommand __0, ref bool __result);
+    private sealed class DropPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(ItemView), nameof(ItemView.ProcessItem));
+
+        [PatchPrefix]
+        private static bool Prefix(DragItemContext __0, PointerEventData __1) => BeforeDrop(__0, __1);
+    }
+
+    private sealed class CanAcceptPatch : ModulePatch
+    {
+        private readonly Type _view;
+
+        public CanAcceptPatch(Type view) : base(nameof(CanAcceptPatch) + "." + view.Name) => _view = view;
+
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(_view, nameof(GridView.CanAccept));
+
+        [PatchPostfix]
+        private static void Postfix(DragItemContext __0, ItemContext? __1, ref bool __result) => AfterCanDrop(__0, __1, ref __result);
+    }
+
+    private sealed class CheckActionPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(Item), nameof(Item.CheckAction));
+
+        [PatchPostfix]
+        private static void Postfix(Item __instance, ItemAddress? __0, ref Option __result) => AfterCheckAction(__instance, __0, ref __result);
+    }
+
+    private sealed class NativeLoadPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(Player.PlayerInventoryController), nameof(Player.PlayerInventoryController.LoadMagazine));
+
+        [PatchPrefix]
+        private static bool Prefix(Magazine __1, ref Task<IResult> __result) => BeforeNativeUnload(__1, ref __result);
+    }
+
+    private sealed class NativeUnloadPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(Player.PlayerInventoryController), nameof(Player.PlayerInventoryController.UnloadMagazine));
+
+        [PatchPrefix]
+        private static bool Prefix(Magazine __0, ref Task<IResult> __result) => BeforeNativeUnload(__0, ref __result);
+    }
+
+    private sealed class TriggerPatch : ModulePatch
+    {
+        private readonly string _method;
+
+        public TriggerPatch(string method) : base(nameof(MagazineLoad) + "." + method) => _method = method;
+
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(Player.FirearmController), _method, new[] { typeof(bool) });
+
+        [PatchPrefix]
+        private static bool Prefix(Player.FirearmController __instance, bool __0) => !__0 || !ReferenceEquals(_current?._hands, __instance);
+    }
+
+    private sealed class ToggleAimPatch : ModulePatch
+    {
+        public ToggleAimPatch() : base(nameof(MagazineLoad) + ".ToggleAim") { }
+
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(Player.FirearmController), nameof(Player.FirearmController.ToggleAim));
+
+        [PatchPrefix]
+        private static bool Prefix(Player.FirearmController __instance) => !ReferenceEquals(_current?._hands, __instance);
+    }
+
+    private sealed class SwitchMagazinePatch : ModulePatch
+    {
+        public SwitchMagazinePatch() : base(nameof(MagazineLoad) + ".SwitchMagazine") { }
+
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(GamePlayerOwner), nameof(GamePlayerOwner.SwitchMagazine));
+
+        [PatchPrefix]
+        private static bool Prefix(GamePlayerOwner __instance) => !ReferenceEquals(_current?._player, __instance.Player);
+    }
+
+    private sealed class InputPatch : ModulePatch
+    {
+        // CanTranslateCommand is inlined into TranslateCommand on IL2CPP.
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(GamePlayerOwner), nameof(GamePlayerOwner.TranslateCommand), new[] { typeof(ECommand) });
+
+        [PatchPrefix]
+        private static bool Prefix(GamePlayerOwner __instance, ECommand __0, ref InputNode.ETranslateResult __result) => BeforeInput(__instance, __0, ref __result);
+    }
+
+    private sealed class CorpseItemPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(Player), nameof(Player.DropItemDeadInternal), new[] { typeof(Item), typeof(GameObject) });
+
+        [PatchPrefix]
+        private static bool Prefix(Player __instance) => BeforeCorpseItem(__instance);
+    }
+
+    private sealed class VisualPassPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(Player), nameof(Player.VisualPass));
+
+        [PatchPrefix, HarmonyPriority(Priority.First)]
+        private static void Prefix(Player __instance) => BeforeVisualPass(__instance);
+
+        [PatchPostfix, HarmonyPriority(Priority.Last)]
+        private static void Postfix(Player __instance) => AfterVisualPass(__instance);
+    }
 
     private static void AfterCanDrop(DragItemContext __0, ItemContext? __1, ref bool __result)
     {
@@ -252,7 +354,7 @@ internal sealed class MagazineLoad
 
     private static bool BeforeCorpseItem(Player __instance)
     {
-        if (__instance.HandsController is not MagazineHands) return true;
+        if (!MagazineHands.IsActive(__instance.HandsController)) return true;
         __instance.DestroyController();
         return false;
     }
@@ -263,28 +365,24 @@ internal sealed class MagazineLoad
             __result = new StringError("Magazine strip loading is in progress.");
     }
 
-    private static bool BeforeNativeLoad(Ammo __0, Magazine __1, ref Task<IResult> __result) => BeforeNativeUnload(__1, ref __result);
-
     private static bool BeforeNativeUnload(Magazine __0, ref Task<IResult> __result)
     {
         if (!MagazineTransfer.Blocks(__0, null)) return true;
-        __result = Task.FromResult<IResult>(new FailedResult("Magazine strip loading is in progress."));
+        __result = Il2CppSystem.Threading.Tasks.Task.FromResult<IResult>(new FailedResult("Magazine strip loading is in progress."));
         return false;
     }
 
-    private static bool BeforeTrigger(Player.FirearmController __instance, bool __0) =>
-        !__0 || !ReferenceEquals(_current?._hands, __instance);
-
-    private static bool BeforeToggleAim(Player.FirearmController __instance) => !ReferenceEquals(_current?._hands, __instance);
-
-    private static bool BeforeSwitchMagazine(GamePlayerOwner __instance) => !ReferenceEquals(_current?._player, __instance.Player);
-
-    private static void AfterInput(GamePlayerOwner __instance, ECommand __0, ref bool __result)
+    private static bool BeforeInput(GamePlayerOwner __instance, ECommand __0, ref InputNode.ETranslateResult __result)
     {
-        if (_current is not MagazineLoad action || !action._handoff || !ReferenceEquals(action._player, __instance.Player)) return;
+        if (_current is not MagazineLoad action || !action._handoff || !ReferenceEquals(action._player, __instance.Player)) return true;
         if (__0 == ECommand.ToggleInventory || __0 == ECommand.Escape) action.End();
         else if (__0 is ECommand.ReloadWeapon or ECommand.QuickReloadWeapon or ECommand.UnloadMagazine or
-            ECommand.NextMagazine or ECommand.PreviousMagazine) __result = false;
+            ECommand.NextMagazine or ECommand.PreviousMagazine)
+        {
+            __result = InputNode.ETranslateResult.Block;
+            return false;
+        }
+        return true;
     }
 
     internal static void EndRaid() => _current?.End();

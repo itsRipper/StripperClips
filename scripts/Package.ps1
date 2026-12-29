@@ -1,5 +1,7 @@
 param(
     [string]$SptRoot = $env:SPT_ROOT,
+    # Fika.Core.dll 3.0. The ZIP always carries the co-op layer.
+    [string]$FikaCore = (Join-Path $SptRoot 'BepInEx\plugins\Fika\Fika.Core.dll'),
     [switch]$SkipBuild
 )
 # Require a clean tracked tree so the checksum file can identify the source commit.
@@ -17,20 +19,23 @@ if (Test-Path -LiteralPath (Join-Path $root '.git')) {
     finally { Pop-Location }
     if ($dirty.Count -ne 0) { throw "Uncommitted changes:`n$($dirty -join "`n")" }
 }
-if (!$SkipBuild) { & (Join-Path $PSScriptRoot 'Build.ps1') -SptRoot $SptRoot -IncludeFika }
+if (!$SkipBuild) { & (Join-Path $PSScriptRoot 'Build.ps1') -SptRoot $SptRoot -FikaCore $FikaCore }
 
 $version = ([xml](Get-Content (Join-Path $root 'client\StripperClips.csproj') -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if (!$version) { throw 'Version not found in client\StripperClips.csproj.' }
 $docs = if (Test-Path -LiteralPath (Join-Path $root 'release\CHANGELOG.md')) { Join-Path $root 'release' } else { $root }
 $declared = [ordered]@{
     'server\StripperClips.Server.csproj' = "<Version>$version</Version>"
-    'fika\StripperClips.Fika.csproj'    = "<Version>$version</Version>"
+    'fika\StripperClips.Fika.csproj'     = "<Version>$version</Version>"
     'client\Plugin.cs'                   = "`"StripperClips`", `"$version`")]"
     'server\ModMetadata.cs'              = "new(`"$version`")"
 }
 foreach ($entry in $declared.GetEnumerator()) {
     if (!(Get-Content (Join-Path $root $entry.Key) -Raw).Contains($entry.Value)) { throw "$($entry.Key) does not declare version $version." }
 }
+# The Forge rejects a mod whose client and server GUIDs differ.
+$guid = [regex]::Match((Get-Content (Join-Path $root 'client\Plugin.cs') -Raw), 'BepInPlugin\("([^"]+)"').Groups[1].Value
+if (!$guid -or !(Get-Content (Join-Path $root 'server\ModMetadata.cs') -Raw).Contains("ModGuid { get; init; } = `"$guid`";")) { throw "server\ModMetadata.cs does not declare the client's GUID '$guid'." }
 foreach ($doc in 'README.md', 'CHANGELOG.md') {
     if (!(Get-Content (Join-Path $docs $doc) -Raw).Contains($version)) { throw "$doc does not mention version $version." }
 }
@@ -73,7 +78,7 @@ $license = [IO.File]::ReadAllText((Join-Path $docs 'LICENSE'))
 foreach ($doc in 'README.md', 'THIRD-PARTY-NOTICES.md') { $layout["$plugin/$doc"] = "artifacts\package-docs\$doc" }
 foreach ($source in $layout.Values) {
     $file = Join-Path $root $source
-    if (!(Test-Path -LiteralPath $file)) { throw "Missing $source; run scripts\Build.ps1 -IncludeFika first." }
+    if (!(Test-Path -LiteralPath $file)) { throw "Missing $source; run scripts\Build.ps1 -FikaCore first." }
     if ($source -like '*.dll' -and [Reflection.AssemblyName]::GetAssemblyName($file).Version -ne [version]"$version.0") {
         throw "Unexpected assembly version in $source; rebuild for $version."
     }

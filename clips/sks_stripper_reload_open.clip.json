@@ -217,9 +217,9 @@
             "source": "asset:assets/generated/sks_stripper_reload_open_clip.prefab",
             "mesh_file": "",
             "color": [
-                0.04500000178813934,
-                0.04500000178813934,
-                0.05000000074505806
+                0.05000000074505806,
+                0.052000001072883609,
+                0.04600000008940697
             ],
             "lp": [
                 5.073162334667813e-9,
@@ -268,5 +268,5 @@
             "visible": false
         }
     ],
-    "sha256": "ccde85a907878be7d06199f6b5cd1c530527983e231c3cf5a1fe2fc6f3d6fdba"
+    "sha256": "969303df0a3abeb1af0c97006041540994f6e88e2d77b86ac70e5333c721a4b1"
 }

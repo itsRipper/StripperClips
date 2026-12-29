@@ -247,6 +247,10 @@ Check(ReloadRules.PickClip(new[] { 5 }, 5, 5) == -1, "full magazine");
     barrier.Resume();
     Check(barrier.Advance(1.75f, 1f, 2f) == 2f && !barrier.Holding,
         "acknowledged chambering releases the final animation");
+    barrier.Hold(1f);
+    barrier.Advance(0.5f, 0.1f, 2f);
+    barrier.Resume();
+    Check(barrier.Advance(0.9f, 0.3f, 2f) == 0.9f + 0.3f, "a transfer acknowledged before the push plays through without a pause");
 }
 {
     var stacks = new[] { "first", "second", "third" };

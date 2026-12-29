@@ -13,6 +13,7 @@ using EFT.CameraControl;
 using EFT.InventoryLogic;
 using Audio.SpatialSystem;
 using EFT.UI;
+using SPTushonka.Reflection.Il2Cpp;
 using StripperClips.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -31,6 +32,11 @@ internal sealed class MagazinePresentation : IDisposable
     private const string AssemblyPath = WeaponPath + "/STANAG";
     private const string AssemblyAsset = "assets/generated/stanag_mounts.prefab";
     private const float SeatSpacing = .01f;
+    // Shape of the bent clip model. Each cartridge turns about its rim and straightens once it leaves the clip.
+    private const float FanRadius = .3614f;
+    private const float FanCentre = .05f;
+    private const float RimGap = .0005f;
+    private const float StraightenTravel = .02f;
     private const float HolsterTimeout = 4f;
 
     private readonly Player _owner;
@@ -58,7 +64,7 @@ internal sealed class MagazinePresentation : IDisposable
     private readonly string _magazineSound;
     private readonly string _clipSound;
 
-    private MagazineHands? _hands;
+    private Player.UsableItemController? _hands;
     private State _state;
     private bool _committed;
     private bool _returnRequested;
@@ -119,14 +125,16 @@ internal sealed class MagazinePresentation : IDisposable
                 Position = spec.Position, Rotation = spec.Rotation, Scale = spec.Scale, Visible = false,
             } }, package.LoadAsset);
             _props = props;
+            // Same steel as the clip: the rig's first material is a rangefinder lens, which renders black without reflections.
+            var steel = _clipMesh.GetComponentInChildren<MeshRenderer>(true).sharedMaterial;
+            foreach (var renderer in props.Find("guide")!.GetComponentsInChildren<MeshRenderer>(true)) renderer.sharedMaterial = steel;
             _stack = Require(_clip, "Cartridges");
             _stack.localPosition = offset;
             _rounds = new Transform[rounds.Count];
             for (var i = 0; i < rounds.Count; i++)
             {
                 var visual = CopyItem(rounds[i], _stack, layer, out _).transform;
-                visual.localPosition = Seat(i);
-                visual.localRotation = Quaternion.Euler(180f, 0f, 0f);
+                Seat(visual, SeatHeight(i));
                 _rounds[i] = visual;
             }
             _clipMesh.transform.localPosition = offset;
@@ -168,13 +176,13 @@ internal sealed class MagazinePresentation : IDisposable
         var utility = Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(false).ToString(), UtilityTemplate, null);
         var factory = Singleton<ObjectsFactory>.Instance;
         var resources = rounds.Cast<Item>().Concat(new[] { magazine, clip, utility }).Select(item => item.Prefab)
-            .GroupBy(key => key.path).Select(group => group.First()).ToArray();
+            .GroupBy(key => key.path).Select(group => group.First()).ToIl2CppList();
         await factory.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local,
-            resources, JobYieldPriority.General, ct: cancellation);
+            resources.Cast<Il2CppSystem.Collections.Generic.ICollection<ResourceKey>>(), JobYieldPriority.General, null, Il2CppSystem.Threading.CancellationToken.None).AsManaged();     // checked after the load
         if (cancellation.IsCancellationRequested || owner == null || !owner.HealthController.IsAlive ||
             owner.HandsController is not (Player.FirearmController or Player.EmptyHandsController)) return null;
 
-        // Validate the native utility rig before holstering; the bundle carries only the animation and guide.
+        // Validate the native utility rig before holstering. The bundle carries only the animation and guide.
         var model = factory.CreateItem(utility, Player.GetVisibleToCamera(owner), null, true);
         if (model == null) return null;
         try { return new MagazinePresentation(owner, utility, model.GetComponent<WeaponPrefab>() ??
@@ -217,7 +225,7 @@ internal sealed class MagazinePresentation : IDisposable
 
     private async void OnHolstered()
     {
-        // Native operations and Fika may finish another hands transition in this callback; let it unwind first.
+        // Native operations and Fika may finish another hands transition in this callback, so let it unwind first.
         await Task.Yield();
         if (_state != State.Holstering) return;
         if (_owner == null || !_owner.HealthController.IsAlive || !ReferenceEquals(_owner.HandsController, _previous))
@@ -235,15 +243,16 @@ internal sealed class MagazinePresentation : IDisposable
                 _restore(_owner, _previousItem);
                 return;
             }
-            _hands = Player.ItemHandsController.smethod_1<MagazineHands>(_owner, _visualItem, (_, actor) =>
+            _hands = MagazineHands.Create(_owner, _visualItem, (_, actor) =>
             {
                 _prefab.Init(actor, true);
                 return _prefab.gameObject;
-            });
-            _hands.ReleasePresentation = ReleasePresentation;
-            Player.UsableItemController.Setup(_hands, _owner);
+            }, ReleasePresentation);
             _state = State.Drawing;
             _ = _owner.SpawnController(_hands, OnDrawn);
+            // The clip has its own draw from below the view: finish EFT's draw now (SpawnOperation.FastForward calls
+            // WeaponAppeared, which fires OnDrawn), or its usable-item raise plays before the clip.
+            _hands.FastForwardCurrentState();
         }
         catch (Exception error)
         {
@@ -269,7 +278,8 @@ internal sealed class MagazinePresentation : IDisposable
             var commitTime = _package.Events.Single(evt => evt.Name == CommitEvent).Time;
             var age = _owner.IsYourPlayer ? 0f : Math.Min(commitTime, _age + Time.unscaledTime - _handoffAt);
             _audioStart = age;
-            _timeline.PlayOnAnimator(_animator, _package.Clip, _package.Events, age, _committed ? null : CommitEvent);
+            var holdAt = _committed ? null : CommitEvent;
+            _timeline.PlaySampled(_animator.gameObject, _package.Clip, _package.Events, Array.Empty<Transform>(), age, holdAt);
             _timeline.AfterArmsAnimator(0f);
             if (_magazine.localPosition.sqrMagnitude < .01f)
                 throw new InvalidOperationException("The usable Animator did not sample the magazine mount.");
@@ -292,23 +302,23 @@ internal sealed class MagazinePresentation : IDisposable
     // Runs before EFT's procedural transforms and body IK in both viewpoints.
     internal void Tick(float deltaTime)
     {
-        if (_state != State.Playing) return;
+        if (_state is not (State.Playing or State.Returning)) return;
         _timeline.AfterArmsAnimator(Math.Min(deltaTime, .1f));
-        if (_state != State.Playing || !_timeline.IsPlaying) return;
+        if (_state is not (State.Playing or State.Returning) || !_timeline.IsPlaying) return;
         var progress = StrokeProgress;
         var travel = _committed ? progress * (_rounds.Length * SeatSpacing + .013f) : 0f;
         for (var i = 0; i < _rounds.Length; i++)
         {
             var round = _rounds[i];
             if (round.parent != _stack) continue;
-            round.localPosition = Seat(i) - Vector3.up * travel;
-            // Rounds stay visible through the feed lips; the last one pushed rests in them.
+            Seat(round, SeatHeight(i) - travel);
+            // Rounds stay visible through the feed lips, and the last one pushed rests in them.
             round.gameObject.SetActive(round.localPosition.y + .011f > -.012f);
         }
         // The top round now belongs to the magazine: it stays when the empty clip leaves.
         if (_committed && progress >= 1f && _rounds.Length > 0 && _rounds[_rounds.Length - 1].parent == _stack)
             _rounds[_rounds.Length - 1].SetParent(_magazineMesh.transform, true);
-        // The thumb is keyed for ten rounds; shorter stacks move the IK target down to their top round.
+        // The thumb is keyed for ten rounds. Shorter stacks move the IK target down to their top round.
         var time = _timeline.Time;
         var contact = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(59f / 30f, 62f / 30f, time)) *
             (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(80f / 30f, 83f / 30f, time)));
@@ -329,7 +339,6 @@ internal sealed class MagazinePresentation : IDisposable
 
     private void OnEvent(ClipEvent evt)
     {
-        if (evt.Name == CommitEvent) { if (!_committed) CommitRequested?.Invoke(); return; }
         if (evt.Name == AudioEvent)
         {
             // A late observer still rebuilds prop visibility from prior events, but hears only new cues.
@@ -337,8 +346,16 @@ internal sealed class MagazinePresentation : IDisposable
             return;
         }
         if (_props.Handle(evt)) return;
-        if (evt.Value == "magazine") _magazineMesh.SetActive(evt.Name == "prop.show");
-        if (evt.Value == "clip") SetClipVisible(evt.Name == "prop.show");
+        if (evt.Value == "magazine")
+        {
+            _magazineMesh.SetActive(evt.Name == "prop.show");
+            if (evt.Name == "prop.hide") PutAway();
+        }
+        if (evt.Value != "clip") return;
+        SetClipVisible(evt.Name == "prop.show");
+        // Fika confirms every stack of a mixed clip separately. Ask while the clip is carried in, so the wait at
+        // CommitEvent, where playback holds for the answer, is mostly over before the press.
+        if (evt.Name == "prop.show" && !_committed) CommitRequested?.Invoke();
     }
 
     // Native sounds, played like an item spawned in the hands: 2D in first person, occluded for observers.
@@ -361,18 +378,20 @@ internal sealed class MagazinePresentation : IDisposable
         };
         if (clip == null) return;
         var firstPerson = _owner.FirstPersonPointOfView;
+        var options = PlayOptions.Default;
+        options.volume = volume;
+        options.occlusionTest = EOcclusionTest.None;
+        options.spatialize = !firstPerson;
         var source = MonoBehaviourSingleton<BetterAudio>.Instance.PlayAtPoint(_magazine.position, clip,
-            BetterAudio.AudioSourceGroupType.Collisions, 15, volume, EOcclusionTest.None, null, !firstPerson);
+            BetterAudio.AudioSourceGroupType.Collisions, 15, ref options);
         if (source != null && !firstPerson && MonoBehaviourSingleton<SpatialAudioSystem>.Instantiated)
             MonoBehaviourSingleton<SpatialAudioSystem>.Instance.ProcessSourceOcclusion(_owner, source);
     }
 
-    private static readonly System.Reflection.FieldInfo? UiSounds = HarmonyLib.AccessTools.Field(typeof(GUISounds), "_UISounds");
-
-    // EFT's magazine-loading clicks; successive cartridges never repeat a sample.
+    // EFT's magazine-loading clicks, never the same sample twice in a row.
     private AudioClip? NextRoundSound(GUISounds sounds)
     {
-        var clips = UiSounds != null ? (UiSounds.GetValue(sounds) as UISoundsWrapper)?.LoadSounds?._audioClips : null;
+        var clips = sounds._UISounds?.LoadSounds?._audioClips;
         if (clips == null || clips.Length == 0) return null;
         _roundSound = _roundSound < 0 ? UnityEngine.Random.Range(0, clips.Length) : (_roundSound + 1) % clips.Length;
         return clips[_roundSound];
@@ -387,6 +406,17 @@ internal sealed class MagazinePresentation : IDisposable
     private void OnTimelineFinished(string reason)
     {
         if (reason == "done") RequestReturn();
+    }
+
+    // The magazine is hidden below the view: hand back while the clip still covers the rig. EFT's hide would raise the
+    // hands again, and stopping the clip first would show EFT's pose until CloseAndRestore swaps the hands.
+    private void PutAway()
+    {
+        if (_state != State.Playing || !ReferenceEquals(_owner.HandsController, _hands)) return;
+        _state = State.Returning;
+        _returnRequested = true;
+        _hands!.Drop(1f, CloseAndRestore, fastDrop: true);
+        _hands.FastForwardCurrentState();      // Remove.FastForward completes the hide without animating it
     }
 
     private void RequestReturn()
@@ -467,7 +497,15 @@ internal sealed class MagazinePresentation : IDisposable
 
     private float StrokeProgress => _committed ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(_strokeStart, _strokeEnd, _timeline.Time)) : 0f;
 
-    private static Vector3 Seat(int index) => new Vector3(0f, .005f + index * SeatSpacing, -.0005f);
+    private static float SeatHeight(int index) => .005f + index * SeatSpacing;
+
+    private static void Seat(Transform round, float height)
+    {
+        var angle = (Mathf.Max(height, 0f) - FanCentre) / FanRadius;
+        if (height < 0f) angle *= Mathf.Clamp01(1f + height / StraightenTravel);
+        round.localPosition = new Vector3(0f, height, -RimGap);
+        round.localRotation = Quaternion.AngleAxis(-angle * Mathf.Rad2Deg, Vector3.right) * Quaternion.Euler(180f, 0f, 0f);
+    }
 
     private static Transform Require(Transform parent, string path) => parent.Find(path) ??
         throw new InvalidOperationException("Native usable rig is missing " + path);
@@ -495,7 +533,7 @@ internal sealed class MagazinePresentation : IDisposable
                     renderer.name.IndexOf("_LOD", StringComparison.OrdinalIgnoreCase) >= 0 &&
                     !renderer.name.EndsWith("_LOD0", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!IsActivePart(renderer.transform, source.transform)) continue;
-                // Pooled cartridges in patron_ sockets are inactive here; skip them or the stack is baked into the clip.
+                // Pooled cartridges in patron_ sockets are inactive here. Skip them, or the stack is baked into the clip.
                 if (item is Magazine && (renderer.GetComponentInParent<AmmoPoolObject>(true) != null ||
                     InCartridgeSocket(renderer.transform, source.transform))) continue;
                 var child = Node(root, renderer.name);

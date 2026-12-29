@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
+using System.Reflection;
 using BepInEx.Logging;
 using Comfort.Common;
 using EFT;
@@ -14,6 +14,7 @@ using Fika.Core.Modding.Events;
 using Fika.Core.Networking;
 using Fika.Core.Networking.LiteNetLib;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using StripperClips.Pure;
 using UnityEngine;
 using InventoryOperation = EFT.InventoryLogic.Operations.AbstractOperation;
@@ -21,10 +22,9 @@ using InventoryOperation = EFT.InventoryLogic.Operations.AbstractOperation;
 namespace StripperClips.Fika;
 
 // Loaded by the base plugin only after the supported Fika assembly is present.
-public sealed class FikaIntegration : MonoBehaviour
+public sealed class FikaIntegration
 {
     private static FikaIntegration? _instance;
-    private readonly Harmony _patches = new Harmony("itsripper.stripperclips.fika");
     private readonly Dictionary<int, NetPeer> _peers = new Dictionary<int, NetPeer>();
     private readonly List<NetPeer> _connected = new List<NetPeer>();
     private readonly Dictionary<int, int> _peerActors = new Dictionary<int, int>();
@@ -32,8 +32,9 @@ public sealed class FikaIntegration : MonoBehaviour
     private readonly Dictionary<int, ObservedStanag> _stanagRemote = new Dictionary<int, ObservedStanag>();
     private readonly Dictionary<int, NetPeer> _stanagPeers = new Dictionary<int, NetPeer>();
     private readonly HashSet<string> _rigWarnings = new HashSet<string>();
-    private ConditionalWeakTable<InventoryOperation, StrongBox<ReloadVisual>> _queuedTransfers =
-        new ConditionalWeakTable<InventoryOperation, StrongBox<ReloadVisual>>();
+    // By actor and operation id: an IL2CPP wrapper is not a stable identity for a queued operation.
+    private readonly Dictionary<(int Actor, ushort Operation), ReloadVisual> _queuedTransfers =
+        new Dictionary<(int Actor, ushort Operation), ReloadVisual>();
     private IFikaNetworkManager? _manager;
     private ManualLogSource _log = null!;
     private bool _ready, _hasHost, _helloSent, _registered;
@@ -45,58 +46,48 @@ public sealed class FikaIntegration : MonoBehaviour
     private ReloadPacketV1? _localUpdate;
     private float _localStartedAt, _nextSweep;
 
-    private void Awake()
+    public FikaIntegration()
     {
         _log = BepInEx.Logging.Logger.CreateLogSource("StripperClips Fika");
-        try
-        {
-            var pass = AccessTools.Method(typeof(ObservedPlayer), "ObservedVisualPass", new[] { typeof(float), typeof(int) })
-                ?? throw new MissingMethodException("ObservedPlayer.ObservedVisualPass");
-            var execute = AccessTools.DeclaredMethod(typeof(Player.FirearmController.Idling), nameof(Player.FirearmController.Idling.Execute),
-                new[] { typeof(IInventoryOperation), typeof(Callback) }) ?? throw new MissingMethodException("Idling.Execute");
-            _instance = this;
-            _patches.Patch(pass, prefix: new HarmonyMethod(typeof(FikaIntegration), nameof(BeforeObservedPass)),
-                postfix: new HarmonyMethod(typeof(FikaIntegration), nameof(AfterObservedPass)));
-            _patches.Patch(execute, prefix: new HarmonyMethod(typeof(FikaIntegration), nameof(BeforeHandsInventory)));
-            FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerCreatedEvent>(OnManagerCreated);
-            FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerDestroyedEvent>(OnManagerDestroyed);
-            FikaEventDispatcher.SubscribeEvent<FikaRaidStartedEvent>(OnRaidStarted);
-            FikaEventDispatcher.SubscribeEvent<PeerConnectedEvent>(OnConnected);
-            FikaEventDispatcher.SubscribeEvent<PeerDisconnectedEvent>(OnDisconnected);
-            FikaRuntime.Ready = CanReload;
-            FikaRuntime.Connected = Connected;
-            FikaRuntime.StanagReady = player => _stanagReady && CanReload(player);
-            FikaRuntime.StanagChanged += SendLocalStanag;
-            FikaRuntime.VisualChanged += SendLocal;
-            FikaRuntime.RaidEnded += ClearVisuals;
-            _log.LogInfo("Fika 2.4.6 integration loaded.");
-        }
-        catch (Exception error)
-        {
-            _log.LogError("StripperClips Fika integration could not start: " + error);
-            OnDestroy();
-            enabled = false;
-        }
+        new ObservedPassPatch().Enable();
+        new HandsInventoryPatch().Enable();
+        _instance = this;
+        FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerCreatedEvent>(OnManagerCreated);
+        FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerDestroyedEvent>(OnManagerDestroyed);
+        FikaEventDispatcher.SubscribeEvent<FikaRaidStartedEvent>(OnRaidStarted);
+        FikaEventDispatcher.SubscribeEvent<PeerConnectedEvent>(OnConnected);
+        FikaEventDispatcher.SubscribeEvent<PeerDisconnectedEvent>(OnDisconnected);
+        FikaRuntime.Ready = CanReload;
+        FikaRuntime.Connected = Connected;
+        FikaRuntime.StanagReady = player => _stanagReady && CanReload(player);
+        FikaRuntime.StanagChanged += SendLocalStanag;
+        FikaRuntime.VisualChanged += SendLocal;
+        FikaRuntime.RaidEnded += ClearVisuals;
+        FikaRuntime.Tick = Sweep;
+        _log.LogInfo("Fika 3.0 integration loaded.");
     }
 
-    private void OnDestroy()
+    private sealed class ObservedPassPatch : ModulePatch
     {
-        if (!ReferenceEquals(_instance, this)) return;
-        _instance = null;
-        FikaRuntime.Ready = null;
-        FikaRuntime.Connected = null;
-        FikaRuntime.StanagReady = null;
-        FikaRuntime.StanagChanged -= SendLocalStanag;
-        FikaRuntime.VisualChanged -= SendLocal;
-        FikaRuntime.RaidEnded -= ClearVisuals;
-        FikaEventDispatcher.UnsubscribeEvent<FikaNetworkManagerCreatedEvent>(OnManagerCreated);
-        FikaEventDispatcher.UnsubscribeEvent<FikaNetworkManagerDestroyedEvent>(OnManagerDestroyed);
-        FikaEventDispatcher.UnsubscribeEvent<FikaRaidStartedEvent>(OnRaidStarted);
-        FikaEventDispatcher.UnsubscribeEvent<PeerConnectedEvent>(OnConnected);
-        FikaEventDispatcher.UnsubscribeEvent<PeerDisconnectedEvent>(OnDisconnected);
-        if (_registered) _manager?.UnregisterPacket<ReloadPacketV1>();
-        ResetSession();
-        _patches.UnpatchSelf();
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.Method(typeof(ObservedPlayer), "ObservedVisualPass", new[] { typeof(float), typeof(int) });
+
+        [PatchPrefix]
+        private static void Prefix(ObservedPlayer __instance, float __0) => BeforeObservedPass(__instance, __0);
+
+        [PatchPostfix]
+        private static void Postfix(ObservedPlayer __instance) => AfterObservedPass(__instance);
+    }
+
+    private sealed class HandsInventoryPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(Player.FirearmController.Idling), nameof(Player.FirearmController.Idling.Execute),
+                new[] { typeof(IInventoryOperation), typeof(Callback) });
+
+        [PatchPrefix]
+        private static bool Prefix(Player.FirearmController.Idling __instance, IInventoryOperation __0, Callback __1) =>
+            BeforeHandsInventory(__instance, __0, __1);
     }
 
     private void OnManagerCreated(FikaNetworkManagerCreatedEvent evt)
@@ -141,7 +132,7 @@ public sealed class FikaIntegration : MonoBehaviour
         foreach (var entry in _remote.Values) entry.Dispose();
         _remote.Clear();
         _rigWarnings.Clear();
-        _queuedTransfers = new ConditionalWeakTable<InventoryOperation, StrongBox<ReloadVisual>>();
+        _queuedTransfers.Clear();
         _localStart = default;
         _localUpdate = null;
         foreach (var presentation in _stanagRemote.Values) presentation.Dispose();
@@ -327,7 +318,7 @@ public sealed class FikaIntegration : MonoBehaviour
             foreach (var operation in client.InventoryOperations)
                 if (ReferenceEquals(operation.Controller, actor.InventoryController) && operation is IOneItemOperation move &&
                     MatchesTransfer(move, hands.Item, start.ClipId, start.WeaponId))
-                    _queuedTransfers.GetValue(operation, _ => new StrongBox<ReloadVisual>(start));
+                    _queuedTransfers[(packet.NetId, operation.Id)] = start;
         }
         return true;
     }
@@ -374,10 +365,10 @@ public sealed class FikaIntegration : MonoBehaviour
         string clipId, weaponId;
         if (owner is ObservedPlayer)
         {
-            if (move is InventoryOperation operation && instance._queuedTransfers.TryGetValue(operation, out var queued))
+            if (move is InventoryOperation operation && instance._queuedTransfers.TryGetValue((owner.NetId, operation.Id), out var queued))
             {
-                clipId = queued.Value.ClipId;
-                weaponId = queued.Value.WeaponId;
+                clipId = queued.ClipId;
+                weaponId = queued.WeaponId;
             }
             else
             {
@@ -427,7 +418,7 @@ public sealed class FikaIntegration : MonoBehaviour
         }
     }
 
-    private static void AfterObservedPass(ObservedPlayer __instance, float __0)
+    private static void AfterObservedPass(ObservedPlayer __instance)
     {
         var instance = _instance;
         if (instance == null || !instance._stanagRemote.TryGetValue(__instance.NetId, out var magazine)) return;
@@ -435,7 +426,7 @@ public sealed class FikaIntegration : MonoBehaviour
         catch (Exception error) { instance._log.LogWarning("Remote magazine animation stopped: " + error.Message); magazine.Stop(); }
     }
 
-    private void Update()
+    private void Sweep()
     {
         if ((_remote.Count == 0 && _stanagRemote.Count == 0) || Time.unscaledTime < _nextSweep) return;
         _nextSweep = Time.unscaledTime + .25f;

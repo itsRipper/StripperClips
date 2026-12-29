@@ -27,7 +27,7 @@ public sealed class RaidScope
 
     public T Own<T>(T owned) where T : UnityEngine.Object
     {
-        // Scene unload may already have destroyed it; Unity's null check covers that.
+        // Scene unload may already have destroyed it. Unity's null check covers that.
         _cleanups.Add(() => { if (owned != null) UnityEngine.Object.Destroy(owned is Component component ? component.gameObject : owned); });
         return owned;
     }

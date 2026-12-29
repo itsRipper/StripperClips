@@ -22,7 +22,7 @@ public class OnLoad(ISptLogger<OnLoad> logger, CustomItemService items, TradersT
     private const string Dollars = "5696686a4bdc2da3298b456a";
     private const string StanagClip = "6738a1c0f1e2d3c4b5a69783";
 
-    // Price is the handbook and flea value in roubles; the trader offer is OfferPrice in Currency.
+    // Price is the handbook and flea value in roubles. The trader offer is OfferPrice in Currency.
     private sealed record Clip(string Id, string Base, string AssortId, string Name, string ShortName, string Description, double Weight, int Price, string Prefab, string VisibleAmmo,
         string Trader, string TraderName, string Currency, int OfferPrice);
 

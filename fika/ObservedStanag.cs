@@ -45,7 +45,7 @@ internal sealed class ObservedStanag : IDisposable
                 _view?.Confirm();
                 break;
             case StanagPhase.Finished:
-                // Playback is already released; a slow-loading observer still finishes the authored exit.
+                // Playback is already released. A slow-loading observer still finishes the authored exit.
                 if (_view == null) Stop();
                 break;
             case StanagPhase.Cancelled:

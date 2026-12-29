@@ -9,7 +9,7 @@ using StripperClips.Pure;
 
 namespace StripperClips.Stanag;
 
-// One main-thread reservation covers the presentation and its inventory callbacks; observers never take one.
+// One main-thread reservation covers the presentation and its inventory callbacks. Observers never take one.
 internal sealed class MagazineTransfer : IDisposable
 {
     private static MagazineTransfer? _active;

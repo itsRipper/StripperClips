@@ -4,8 +4,8 @@
     "bundle": "stanag_magazine_load.bundle",
     "asset": "assets/generated/stanag_magazine_load.anim",
     "fps": 30.0,
-    "frames": 124,
-    "length": 4.099999904632568,
+    "frames": 128,
+    "length": 4.233333110809326,
     "paths": [
         "Weapon_root/Weapon_root_anim",
         "Weapon_root/Weapon_root_anim/weapon/STANAG/Magazine",
@@ -125,7 +125,7 @@
             "native": false
         },
         {
-            "time": 1.899999976158142,
+            "time": 1.7999999523162842,
             "name": "stanag.sfx",
             "type": "",
             "value": "clip_seat",
@@ -167,42 +167,42 @@
             "native": false
         },
         {
-            "time": 2.933333396911621,
+            "time": 3.066666603088379,
             "name": "stanag.sfx",
             "type": "",
             "value": "clip_out",
             "native": false
         },
         {
-            "time": 3.200000047683716,
+            "time": 3.3333332538604738,
             "name": "prop.hide",
             "type": "",
             "value": "clip",
             "native": false
         },
         {
-            "time": 3.5333333015441896,
+            "time": 3.6666667461395265,
             "name": "stanag.sfx",
             "type": "",
             "value": "guide_out",
             "native": false
         },
         {
-            "time": 3.8333332538604738,
+            "time": 3.9666666984558107,
             "name": "prop.hide",
             "type": "",
             "value": "guide",
             "native": false
         },
         {
-            "time": 3.9000000953674318,
+            "time": 4.0333333015441898,
             "name": "stanag.sfx",
             "type": "",
             "value": "stow",
             "native": false
         },
         {
-            "time": 3.9666666984558107,
+            "time": 4.099999904632568,
             "name": "prop.hide",
             "type": "",
             "value": "magazine",
@@ -240,5 +240,5 @@
             "visible": false
         }
     ],
-    "sha256": "4aa96a1e8c64985bae49c133c023c04b58fa160a4f1f961a0fc2faff76ea6b53"
+    "sha256": "0988a710c56d1f9b9489bf4e19c718021befce1985f341cb1ba00f46b5672fa8"
 }

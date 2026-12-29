@@ -207,9 +207,9 @@
             "source": "asset:assets/generated/svt_stripper_reload_clip.prefab",
             "mesh_file": "",
             "color": [
-                0.04500000178813934,
-                0.04500000178813934,
-                0.05000000074505806
+                0.029999999329447748,
+                0.03200000151991844,
+                0.03799999877810478
             ],
             "lp": [
                 9.863822647560028e-9,
@@ -258,5 +258,5 @@
             "visible": false
         }
     ],
-    "sha256": "7fff6ea64ce5f889de82cc9765911ee16545ae731f6724ccbbca18285be370af"
+    "sha256": "e112dcdbd0fa091f3d9bf348c7448d896cb7d2b76fab5f4df05cb952509431c2"
 }

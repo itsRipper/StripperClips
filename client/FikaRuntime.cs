@@ -1,11 +1,10 @@
 using System;
 using System.IO;
 using System.Reflection;
-using BepInEx.Bootstrap;
+using BepInEx.Unity.IL2CPP;
 using BepInEx.Logging;
 using EFT;
 using StripperClips.Pure;
-using UnityEngine;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("StripperClips.Fika")]
 
@@ -21,6 +20,7 @@ internal static class FikaRuntime
     internal static event Action<Player, StanagVisual>? StanagChanged;
     internal static event Action<Player, ReloadVisual>? VisualChanged;
     internal static event Action? RaidEnded;
+    internal static Action? Tick;
     private static long _lastAction;
 
     internal static bool IsCoop(Player player) => player.GetType().Assembly.GetName().Name == "Fika.Core";
@@ -47,26 +47,24 @@ internal static class FikaRuntime
 
     internal static void EndRaid() => RaidEnded?.Invoke();
 
-    internal static void TryStart(GameObject host, ManualLogSource log)
+    // StripperClips.Fika.dll references Fika.Core, so it is loaded only once a supported Fika is. Without it a Fika
+    // player is refused clip reloads and STANAG loading (CanReload, CanLoadStanag).
+    internal static void TryStart(ManualLogSource log)
     {
-        try
+        if (!IL2CPPChainloader.Instance.Plugins.TryGetValue(PluginId, out var fika) || fika.Instance == null) return;
+        var version = fika.Metadata.Version;
+        if (version.Major != 3 || version.Minor != 0)
         {
-            if (!Chainloader.PluginInfos.TryGetValue(PluginId, out var fika) || fika.Instance == null) return;
-            var version = fika.Instance.GetType().Assembly.GetName().Version;
-            if (version != new System.Version(2, 4, 6, 0))
-            {
-                log.LogWarning("StripperClips co-op reloads require Fika.Core 2.4.6.0; found " + version);
-                return;
-            }
-            var path = Path.Combine(Path.GetDirectoryName(typeof(FikaRuntime).Assembly.Location)!, IntegrationName);
-            if (!File.Exists(path))
-            {
-                log.LogWarning("StripperClips.Fika.dll is missing; co-op clip reloads are unavailable.");
-                return;
-            }
-            var entry = Assembly.LoadFile(path).GetType("StripperClips.Fika.FikaIntegration", throwOnError: true);
-            host.AddComponent(entry);
+            log.LogWarning("StripperClips co-op reloads require Fika 3.0; found " + version + ".");
+            return;
         }
+        var path = Path.Combine(Path.GetDirectoryName(typeof(FikaRuntime).Assembly.Location)!, IntegrationName);
+        if (!File.Exists(path))
+        {
+            log.LogWarning(IntegrationName + " is missing; co-op clip reloads are unavailable.");
+            return;
+        }
+        try { Activator.CreateInstance(Assembly.LoadFrom(path).GetType("StripperClips.Fika.FikaIntegration", throwOnError: true)!); }
         catch (Exception error) { log.LogError("StripperClips Fika integration could not start: " + error); }
     }
 }

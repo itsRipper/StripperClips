@@ -1,10 +1,11 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Reflection;
 using EFT;
 using EFT.InventoryLogic;
 using EFT.UI;
-using StripperClips.Framework;
+using HarmonyLib;
+using Il2CppSystem.Collections.Generic;
+using SPTushonka.Reflection.Patching;
 
 namespace StripperClips;
 
@@ -12,29 +13,100 @@ internal static class ReloadPatches
 {
     internal static Func<bool> PreferClips = () => true;
 
-    public static void Install(PatchSet patches)
+    public static void Install()
     {
-        patches.Postfix(PatchSet.Only(typeof(AmmoSelector), nameof(AmmoSelector.FindAmmoForWeapon)), (FindAmmo)FindAmmoPost);
-        patches.Prefix(PatchSet.Only(typeof(GamePlayerOwner), nameof(GamePlayerOwner.SwitchMagazine)), (SwitchMagazine)SwitchMagazinePre);
-        patches.Prefix(PatchSet.Only(typeof(FirearmHandsInputTranslator), nameof(FirearmHandsInputTranslator.ReloadWithAmmo)), (ReloadWithAmmo)ReloadWithAmmoPre);
-
-        var hands = typeof(Player.FirearmController);
-        patches.Prefix(PatchSet.Method(hands, nameof(Player.FirearmController.SetTriggerPressed), typeof(bool)), (SetFlag)SetTriggerPressedPre);
-        patches.Prefix(PatchSet.Method(hands, nameof(Player.FirearmController.SetAim), typeof(bool)), (SetFlag)SetAimPre);
-        patches.Prefix(PatchSet.Method(hands, nameof(Player.FirearmController.ToggleAim)), (Func<Player.FirearmController, bool>)NotBusy);
-        foreach (var name in new[] { nameof(Player.FirearmController.CanStartReload), nameof(Player.FirearmController.CheckChamber), nameof(Player.FirearmController.CheckAmmo),
+        new FindAmmoPatch().Enable();
+        new SwitchMagazinePatch().Enable();
+        new ReloadWithAmmoPatch().Enable();
+        new SetTriggerPressedPatch().Enable();
+        new SetAimPatch().Enable();
+        new ToggleAimPatch().Enable();
+        foreach (var name in new[] { nameof(Player.FirearmController.CheckChamber), nameof(Player.FirearmController.CheckAmmo),
                      nameof(Player.FirearmController.ExamineWeapon), nameof(Player.FirearmController.CheckFireMode) })
-            patches.Prefix(PatchSet.Method(hands, name), (BoolQuery)RefuseWhileBusy);
-        patches.Prefix(PatchSet.Method(hands, nameof(Player.FirearmController.ChangeFireMode), typeof(Weapon.EFireMode)), (BoolQuery)RefuseWhileBusy);
+            new RefuseWhileBusyPatch(name).Enable();
+        new RefuseWhileBusyPatch(nameof(Player.FirearmController.CanStartReload), typeof(bool)).Enable();
+        new RefuseWhileBusyPatch(nameof(Player.FirearmController.ChangeFireMode), typeof(Weapon.EFireMode)).Enable();
+        // These overrides contain an inlined copy of the base method, so the patches above never see them.
+        new RefuseWhileBusyPatch(typeof(ClientFirearmController), nameof(ClientFirearmController.CheckChamber)).Enable();
+        new RefuseWhileBusyPatch(typeof(ClientFirearmController), nameof(ClientFirearmController.CheckFireMode)).Enable();
+        new RefuseWhileBusyPatch(typeof(ClientFirearmController), nameof(ClientFirearmController.ChangeFireMode), typeof(Weapon.EFireMode)).Enable();
     }
 
-    private static bool NotBusy(Player.FirearmController __instance) => !StripperReload.Busy(__instance);
+    private sealed class FindAmmoPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(AmmoSelector), nameof(AmmoSelector.FindAmmoForWeapon));
 
-    private delegate void FindAmmo(InventoryController controller, Weapon weapon, ref IEnumerable<Item> __result);
-    private delegate bool SwitchMagazine(GamePlayerOwner __instance, Weapon weapon, Item item);
-    private delegate bool ReloadWithAmmo(FirearmHandsInputTranslator __instance, Weapon weapon, ref bool __result);
-    private delegate bool SetFlag(Player.FirearmController __instance, bool __0);
-    private delegate bool BoolQuery(Player.FirearmController __instance, ref bool __result);
+        [PatchPostfix]
+        private static void Postfix(InventoryController controller, Weapon weapon, ref IEnumerable<Item> __result) => FindAmmoPost(controller, weapon, ref __result);
+    }
+
+    private sealed class SwitchMagazinePatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(GamePlayerOwner), nameof(GamePlayerOwner.SwitchMagazine));
+
+        [PatchPrefix]
+        private static bool Prefix(GamePlayerOwner __instance, Item item) => SwitchMagazinePre(__instance, item);
+    }
+
+    private sealed class ReloadWithAmmoPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(FirearmHandsInputTranslator), nameof(FirearmHandsInputTranslator.ReloadWithAmmo));
+
+        [PatchPrefix]
+        private static bool Prefix(FirearmHandsInputTranslator __instance, Weapon weapon, ref bool __result) => ReloadWithAmmoPre(__instance, weapon, ref __result);
+    }
+
+    private sealed class SetTriggerPressedPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(Player.FirearmController), nameof(Player.FirearmController.SetTriggerPressed), new[] { typeof(bool) });
+
+        [PatchPrefix]
+        private static bool Prefix(Player.FirearmController __instance, bool pressed) => !(pressed && StripperReload.Busy(__instance));
+    }
+
+    private sealed class SetAimPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(Player.FirearmController), nameof(Player.FirearmController.SetAim), new[] { typeof(bool) });
+
+        [PatchPrefix]
+        private static bool Prefix(Player.FirearmController __instance, bool value) => !(value && StripperReload.Busy(__instance));
+    }
+
+    private sealed class ToggleAimPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(Player.FirearmController), nameof(Player.FirearmController.ToggleAim));
+
+        [PatchPrefix]
+        private static bool Prefix(Player.FirearmController __instance) => !StripperReload.Busy(__instance);
+    }
+
+    private sealed class RefuseWhileBusyPatch : ModulePatch
+    {
+        private readonly Type _type;
+        private readonly string _method;
+        private readonly Type[] _parameters;
+
+        public RefuseWhileBusyPatch(string method, params Type[] parameters) : this(typeof(Player.FirearmController), method, parameters) { }
+
+        public RefuseWhileBusyPatch(Type type, string method, params Type[] parameters) : base(nameof(RefuseWhileBusyPatch) + "." + type.Name + "." + method)
+        {
+            _type = type;
+            _method = method;
+            _parameters = parameters;
+        }
+
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(_type, _method, _parameters);
+
+        [PatchPrefix]
+        private static bool Prefix(Player.FirearmController __instance, ref bool __result)
+        {
+            if (!StripperReload.Busy(__instance)) return true;
+            __result = false;
+            return false;
+        }
+    }
 
     private static void FindAmmoPost(InventoryController controller, Weapon weapon, ref IEnumerable<Item> __result)
     {
@@ -42,10 +114,13 @@ internal static class ReloadPatches
         if (player == null) return;
         var clips = StripperReload.Usable(player, weapon);
         if (clips.Count == 0) return;
-        __result = __result != null ? clips.Cast<Item>().Concat(__result).ToList() : clips.Cast<Item>().ToList();
+        var found = new List<Item>();
+        foreach (var clip in clips) found.Add(clip);
+        if (__result != null) foreach (var item in __result) found.Add(item);
+        __result = found.Cast<IEnumerable<Item>>();
     }
 
-    private static bool SwitchMagazinePre(GamePlayerOwner __instance, Weapon weapon, Item item)
+    private static bool SwitchMagazinePre(GamePlayerOwner __instance, Item item)
     {
         if (!(item is Magazine clip) || !Catalog.IsClip(clip.TemplateId)) return true;
         StripperReload.TryStart(__instance.Player, clip);
@@ -64,17 +139,6 @@ internal static class ReloadPatches
         if (pick < 0) return true;
         if (!StripperReload.TryStart(player, clips[pick])) return true;
         __result = true;
-        return false;
-    }
-
-    private static bool SetTriggerPressedPre(Player.FirearmController __instance, bool __0) => !(__0 && StripperReload.Busy(__instance));
-
-    private static bool SetAimPre(Player.FirearmController __instance, bool __0) => !(__0 && StripperReload.Busy(__instance));
-
-    private static bool RefuseWhileBusy(Player.FirearmController __instance, ref bool __result)
-    {
-        if (!StripperReload.Busy(__instance)) return true;
-        __result = false;
         return false;
     }
 

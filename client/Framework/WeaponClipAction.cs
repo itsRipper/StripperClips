@@ -1,6 +1,9 @@
 using System;
+using System.Reflection;
 using AnimationSystem;
 using EFT;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace StripperClips.Framework;
@@ -53,11 +56,30 @@ public sealed class WeaponClipAction
     public float Time => _player.Time;
     public string Props => _props != null ? _props.Describe() : "";
 
-    public static void Install(PatchSet patches)
+    public static void Install()
     {
-        patches.Prefix(PatchSet.Method(typeof(Player), nameof(Player.LateUpdate)), (Action<Player>)LateUpdatePre, HarmonyLib.Priority.First);
-        patches.Postfix(PatchSet.Method(typeof(UnityAnimatorWrapper), nameof(UnityAnimatorWrapper.Update), typeof(float)), (Action<UnityAnimatorWrapper, float>)AnimatorPost, HarmonyLib.Priority.Last);
-        patches.Postfix(PatchSet.Method(typeof(Player), nameof(Player.LateUpdate)), (Action<Player>)LateUpdatePost, HarmonyLib.Priority.Last);
+        new PlayerLateUpdatePatch().Enable();
+        new ArmsAnimatorUpdatePatch().Enable();
+    }
+
+    private sealed class PlayerLateUpdatePatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(Player), nameof(Player.LateUpdate));
+
+        [PatchPrefix, HarmonyPriority(Priority.First)]
+        private static void Prefix(Player __instance) => LateUpdatePre(__instance);
+
+        [PatchPostfix, HarmonyPriority(Priority.Last)]
+        private static void Postfix(Player __instance) => LateUpdatePost(__instance);
+    }
+
+    private sealed class ArmsAnimatorUpdatePatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(UnityAnimatorWrapper), nameof(UnityAnimatorWrapper.Update), new[] { typeof(float) });
+
+        [PatchPostfix, HarmonyPriority(Priority.Last)]
+        private static void Postfix(UnityAnimatorWrapper __instance, float dt) => AnimatorPost(__instance, dt);
     }
 
     public static WeaponClipAction Start(Player player, ClipPackage package, float blend = 0.15f)
@@ -82,7 +104,7 @@ public sealed class WeaponClipAction
             bound[i] = rig.Find(package.Paths[i]);
             if (package.Paths[i] == "Weapon_root/Weapon_root_anim/weapon") action._weaponIndex = i;
         }
-        action._player.Play(hands, animator, package.Clip, package.Events, blend, blend, bound);
+        action._player.Play(hands, animator.gameObject, package.Clip, package.Events, blend, blend, bound);
         Active = action;
         return action;
     }
@@ -112,7 +134,7 @@ public sealed class WeaponClipAction
         }
         catch (Exception error)
         {
-            Debug.LogException(error);
+            Debug.LogError(error.ToString());
             if (ReferenceEquals(Active, this)) Active = null;
             _props?.Dispose();
             _props = null;
@@ -120,24 +142,24 @@ public sealed class WeaponClipAction
         }
     }
 
-    private static void LateUpdatePre(Player __instance)
+    private static void LateUpdatePre(Player player)
     {
         var active = Active;
-        if (active != null && ReferenceEquals(__instance, active._owner) && __instance.ArmsUpdateMode == Player.EUpdateMode.Auto) active.Tick(UnityEngine.Time.deltaTime);
+        if (active != null && ReferenceEquals(player, active._owner) && player.ArmsUpdateMode == Player.EUpdateMode.Auto) active.Tick(UnityEngine.Time.deltaTime);
     }
 
-    private static void LateUpdatePost(Player __instance)
+    private static void LateUpdatePost(Player player)
     {
         if (Trace == null) return;
         var active = Active;
-        if (active != null && ReferenceEquals(__instance, active._owner))
+        if (active != null && ReferenceEquals(player, active._owner))
         {
             active._frames++;
             var left = active._player.Clip != null ? active._player.Clip.length - active._player.Time : 0f;
             if (active._frames <= TraceFrames) active.TraceSample("start");
             else if (left < TraceFrames / 30f) active.TraceSample("end");
         }
-        else if (_after != null && ReferenceEquals(__instance, _after._owner) && _afterFrames > 0)
+        else if (_after != null && ReferenceEquals(player, _after._owner) && _afterFrames > 0)
         {
             _afterFrames--;
             _after.TraceSample("after");
@@ -166,9 +188,9 @@ public sealed class WeaponClipAction
 
     private static string V(Vector3 v) => FormattableString.Invariant($"{v.x:0.0},{v.y:0.0},{v.z:0.0}");
 
-    private static void AnimatorPost(UnityAnimatorWrapper __instance, float dt)
+    private static void AnimatorPost(UnityAnimatorWrapper animator, float dt)
     {
         var active = Active;
-        if (active != null && active._owner.ArmsUpdateMode != Player.EUpdateMode.Auto && ReferenceEquals(__instance, active._owner.ArmsAnimatorCommon)) active.Tick(dt);
+        if (active != null && active._owner.ArmsUpdateMode != Player.EUpdateMode.Auto && ReferenceEquals(animator, active._owner.ArmsAnimatorCommon)) active.Tick(dt);
     }
 }

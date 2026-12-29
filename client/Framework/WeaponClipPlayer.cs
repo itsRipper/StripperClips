@@ -2,25 +2,20 @@ using System;
 using System.Collections.Generic;
 using EFT;
 using UnityEngine;
-using UnityEngine.Animations;
-using UnityEngine.Playables;
 
 namespace StripperClips.Framework;
 
 // Evaluate after the arms animator so EFT's procedural animation and IK use the clip pose.
+// No PlayableGraph: creating one turns the current pose into the Animator's default and shifts the Mosin's weapon roots.
 public sealed class WeaponClipPlayer
 {
     private readonly List<int> _fired = new List<int>();
-    private PlayableGraph _graph;
-    private AnimationClipPlayable _playable;
-    private AnimationPlayableOutput _output;
     private Player.FirearmController? _hands;
     private IReadOnlyList<ClipEvent> _events = Array.Empty<ClipEvent>();
     private ClipEventTrack _track = new ClipEventTrack(Array.Empty<float>());
     private float _previous, _blendIn, _blendOut;
     private ClipPlaybackBarrier _barrier;
     private GameObject? _sampleTarget;
-    private bool _fullWeight;
     private Transform[] _bound = Array.Empty<Transform>();
     private Vector3[] _nativeP = Array.Empty<Vector3>(), _nativeS = Array.Empty<Vector3>(), _clipP = Array.Empty<Vector3>();
     private Quaternion[] _nativeR = Array.Empty<Quaternion>();
@@ -28,27 +23,20 @@ public sealed class WeaponClipPlayer
     public event Action<ClipEvent>? EventFired;
     public event Action<string>? Finished;
 
-    public bool IsPlaying => _sampleTarget != null || _graph.IsValid();
+    public bool IsPlaying => _sampleTarget != null;
     public AnimationClip? Clip { get; private set; }
     public float Time { get; private set; }
     public float Weight { get; private set; }
 
-    // Unity's output weight does not blend against the native pose written this frame.
-    public void Play(Player.FirearmController hands, Animator animator, AnimationClip clip, IReadOnlyList<ClipEvent> events, float blendIn = 0.15f, float blendOut = 0.15f,
-        Transform[]? bound = null) =>
-        Begin(hands, animator, null, clip, events, blendIn, blendOut, bound, 0f);
+    public void Play(Player.FirearmController hands, GameObject rig, AnimationClip clip, IReadOnlyList<ClipEvent> events, float blendIn, float blendOut,
+        Transform[] bound) =>
+        Begin(hands, rig, clip, events, blendIn, blendOut, bound, 0f);
 
+    // Without bound transforms the clip plays at full weight from its first frame.
     internal void PlaySampled(GameObject rig, AnimationClip clip, IReadOnlyList<ClipEvent> events, Transform[] bound,
         float age, string? holdAt)
     {
-        Begin(null, null, rig, clip, events, 0.15f, 0.15f, bound, InitialTime(events, age, holdAt));
-        if (holdAt != null) HoldAt(holdAt);
-    }
-
-    internal void PlayOnAnimator(Animator animator, AnimationClip clip, IReadOnlyList<ClipEvent> events, float age, string? holdAt)
-    {
-        Begin(null, animator, null, clip, events, 0.15f, 0.15f, null, InitialTime(events, age, holdAt));
-        _graph.Play();
+        Begin(null, rig, clip, events, 0.15f, 0.15f, bound, InitialTime(events, age, holdAt));
         if (holdAt != null) HoldAt(holdAt);
     }
 
@@ -60,11 +48,11 @@ public sealed class WeaponClipPlayer
         return age;
     }
 
-    private void Begin(Player.FirearmController? hands, Animator? animator, GameObject? rig, AnimationClip clip,
-        IReadOnlyList<ClipEvent> events, float blendIn, float blendOut, Transform[]? bound, float startAt)
+    private void Begin(Player.FirearmController? hands, GameObject rig, AnimationClip clip,
+        IReadOnlyList<ClipEvent> events, float blendIn, float blendOut, Transform[] bound, float startAt)
     {
         Stop("restart");
-        _bound = bound ?? Array.Empty<Transform>();
+        _bound = bound;
         _nativeP = new Vector3[_bound.Length];
         _nativeS = new Vector3[_bound.Length];
         _nativeR = new Quaternion[_bound.Length];
@@ -80,15 +68,7 @@ public sealed class WeaponClipPlayer
         Time = startAt;
         _barrier = default;
         _sampleTarget = rig;
-        _fullWeight = animator != null && hands == null;
         _previous = ClipEventTrack.Start;
-        if (animator == null) return;
-        _graph = PlayableGraph.Create("foundation-weapon-clip");
-        _graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
-        _output = AnimationPlayableOutput.Create(_graph, "foundation-weapon-clip", animator);
-        _playable = AnimationClipPlayable.Create(_graph, clip);
-        _output.SetSourcePlayable(_playable);
-        _output.SetWeight(0f);
     }
 
     internal void HoldAt(string name)
@@ -111,8 +91,7 @@ public sealed class WeaponClipPlayer
         var length = Clip!.length;
         Time = _barrier.Advance(Time, deltaTime, length);
         Weight = Math.Min(1f, Math.Min(_blendIn > 0f ? Time / _blendIn : 1f, _blendOut > 0f ? (length - Time) / _blendOut : 1f));
-        var manual = _bound.Length > 0;
-        var blend = manual && Weight < 1f;
+        var blend = _bound.Length > 0 && Weight < 1f;
         if (blend)
             for (var i = 0; i < _bound.Length; i++)
             {
@@ -121,13 +100,7 @@ public sealed class WeaponClipPlayer
                 _nativeR[i] = t.localRotation;
                 _nativeS[i] = t.localScale;
             }
-        if (_sampleTarget != null) Clip.SampleAnimation(_sampleTarget, Time);
-        else
-        {
-            _playable.SetTime(Time);
-            _output.SetWeight(manual || _fullWeight ? 1f : Weight);
-            _graph.Evaluate(0f);
-        }
+        Clip.SampleAnimation(_sampleTarget!, Time);
         if (blend)
             for (var i = 0; i < _bound.Length; i++)
             {
@@ -162,7 +135,6 @@ public sealed class WeaponClipPlayer
     public void Stop(string reason)
     {
         if (!IsPlaying) return;
-        if (_graph.IsValid()) _graph.Destroy();
         _sampleTarget = null;
         _hands = null;
         Finished?.Invoke(reason);

@@ -9,7 +9,7 @@ internal enum StackMoveOutcome { Rejected, Moved, MovedWithoutConfirmation, Pend
 
 internal static class WholeClipTransfer
 {
-    // Fika acknowledges each stack move separately; an unacknowledged move may still land, so nothing follows it.
+    // Fika acknowledges each stack move separately. An unacknowledged move may still land, so nothing follows it.
     public static async Task<TransferOutcome> Run<T>(IReadOnlyList<T> stacks, Func<T, bool> canMove,
         Func<T, Task<StackMoveOutcome>> move, Func<T, Task<StackMoveOutcome>> restore)
     {

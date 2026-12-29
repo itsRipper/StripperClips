@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using BepInEx.Logging;
 using EFT;
 using EFT.InventoryLogic;
+using SPTushonka.Reflection.Il2Cpp;
 using StripperClips.Framework;
 using StripperClips.Pure;
 
@@ -42,7 +43,7 @@ internal sealed class StripperReload
         _weapon = hands.Item;
         _clip = clip;
         _stacks = Rounds(clip);
-        _lock = new AmmoPack(_stacks);
+        _lock = new AmmoPack(_stacks.ToIl2CppList());
         _capacity = clip.MaxCount;
         _held = clip.Count;
         _coop = FikaRuntime.IsCoop(player);
@@ -77,8 +78,11 @@ internal sealed class StripperReload
         if (!ReloadRules.CanStart(weapon.SupportsInternalReload, weapon.MalfState.State != Weapon.EMalfunctionState.None, 1, magazine.Count, magazine.MaxCount)) return result;
         if (GuideBlocked(weapon)) return result;
         var controller = player.InventoryController;
-        controller.GetReachableItemsOfTypeNonAlloc(result, clip => Catalog.MagazinesFor.TryGetValue(clip.TemplateId, out var targets) && targets.Contains(magazine.TemplateId)
-            && ReloadRules.FitsWhole(clip.Count, magazine.Count, magazine.MaxCount) && controller.Examined(clip) && clip.CheckAction(null).Succeeded && Compatible(clip, magazine));
+        var reachable = new Il2CppSystem.Collections.Generic.List<Magazine>();
+        controller.GetReachableItemsOfTypeNonAlloc(reachable.Cast<Il2CppSystem.Collections.Generic.IList<Magazine>>(), (Il2CppSystem.Predicate<Magazine>)(clip =>
+            Catalog.MagazinesFor.TryGetValue(clip.TemplateId, out var targets) && targets.Contains(magazine.TemplateId)
+            && ReloadRules.FitsWhole(clip.Count, magazine.Count, magazine.MaxCount) && controller.Examined(clip) && clip.CheckAction(null).Succeeded && Compatible(clip, magazine)));
+        foreach (var clip in reachable) result.Add(clip);
         return result;
     }
 
@@ -323,7 +327,7 @@ internal sealed class StripperReload
             Log.LogWarning("STRIPPER_LOAD skipped=clip_no_longer_fits");
             return;
         }
-        var pack = new AmmoPack(Rounds(_clip));
+        var pack = new AmmoPack(Rounds(_clip).ToIl2CppList());
         for (var i = 0; i < count; i++)
         {
             var result = pack.LoadAmmo(controller, controller, magazine.Cartridges.CreateItemAddress());
